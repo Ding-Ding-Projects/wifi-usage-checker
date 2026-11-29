@@ -45,3 +45,13 @@ unknown-publisher warning for the unsigned package.
 
 Build the phone-size PDF from the tracked guide and pending wiki with
 `python scripts/build-guide-pdf.py`. Its Python versions are listed in `requirements-docs.txt`.
+
+A successful publication-language scan for a push to main starts the release workflow. It builds
+from the scanned commit with `build-installer.bat --production`, which skips collector tests and
+retains installer output validation. The workflow does not start the collector or read its usage
+history. To publish a new release, increment the version in `product.json`. The release tag
+identifies the source commit. An existing tag for another commit is rejected.
+
+The normal release contains `Setup.exe`, `RELEASES`, the full Squirrel package, the phone guide
+and `SHA256SUMS`. The publisher downloads the attachments and checks their hashes before reporting
+success. For local collector verification, keep using `build.bat`.

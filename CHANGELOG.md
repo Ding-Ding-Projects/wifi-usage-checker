@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.1.2
+
+- Publish the unsigned Squirrel.Windows installer and phone-size guide after the main branch passes its publication-language scan.
+- Bind the release tag and package to the scanned commit and verify the downloadable attachments against their SHA-256 manifest.
+- Keep the existing local collector tests available separately from production packaging.
+
+- 主分支通過發布用字掃描之後，自動發布未簽署嘅 Squirrel.Windows 安裝檔同手機版指南。
+- 將發布標籤同套件綁定到已掃描嘅提交，並用 SHA-256 清單驗證下載附件。
+- 本機收集器測試同正式打包分開，可以照常執行。
+
 ## 0.1.1
 
 - Add an unsigned Squirrel.Windows installer with a native launcher and bundled Git.

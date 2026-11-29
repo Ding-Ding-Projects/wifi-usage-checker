@@ -83,6 +83,8 @@ function Write-JsonFile {
 }
 
 function Get-Git {
+    $portable = Join-Path $script:DataRoot 'tools/git-2.55.0.3/cmd/git.exe'
+    if ([IO.File]::Exists($portable)) { return $portable }
     (Get-Command git.exe -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
 }
 
@@ -246,7 +248,19 @@ function Install-Collector {
     Assert-ShortcutOwnership (Get-Shortcut) $command
     if ($entered) {
         $worker = Start-Process -FilePath $command.Executable -ArgumentList $command.Arguments -WindowStyle Hidden -PassThru
-        [pscustomobject] @{ Startup = $link; ProcessId = $worker.Id; History = $script:HistoryRoot }
+        $limit = [DateTimeOffset]::UtcNow.AddSeconds(35)
+        do {
+            Start-Sleep -Milliseconds 300
+            if ($worker.HasExited) { throw 'The collector exited before it became ready.' }
+            if (-not [IO.File]::Exists($script:StatusFile)) { continue }
+            $status = Get-Content -LiteralPath $script:StatusFile -Raw | ConvertFrom-Json
+            if ($status.ProcessId -ne $worker.Id) { continue }
+            if ($status.State -eq 'Unavailable') { throw ('The collector started but could not sample Wi-Fi: ' + $status.Detail) }
+            if ($status.State -eq 'Ready') {
+                return [pscustomobject] @{ Startup = $link; ProcessId = $worker.Id; History = $script:HistoryRoot }
+            }
+        } while ([DateTimeOffset]::UtcNow -lt $limit)
+        throw 'The collector did not confirm readiness within 35 seconds.'
     } else {
         [pscustomobject] @{ Startup = $link; ProcessId = $null; History = $script:HistoryRoot }
     }

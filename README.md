@@ -55,3 +55,11 @@ identifies the source commit. An existing tag for another commit is rejected.
 The normal release contains `Setup.exe`, `RELEASES`, the full Squirrel package, the phone guide
 and `SHA256SUMS`. The publisher downloads the attachments and checks their hashes before reporting
 success. For local collector verification, keep using `build.bat`.
+
+## Summarize committed hourly usage
+
+`WiFiUsageChecker.exe --report --from-utc 2026-11-29T05:00:00Z --to-utc 2026-11-29T08:00:00Z --json`
+
+The range uses whole UTC hours, an inclusive start and an exclusive end. Reports cover up to
+168 settled hours and distinguish missing records from recorded zero traffic. `--csv` produces
+application totals and missing-hour rows. Redirect output only to a location you intend to use.

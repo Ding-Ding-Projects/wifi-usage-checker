@@ -1,6 +1,6 @@
 [CmdletBinding()]
 param(
-    [ValidateSet('Current','Record','Run','History','Report','Status','InstallStartup','Stop','RemoveStartup')]
+    [ValidateSet('Current','Record','Run','History','Report','Status','Health','InstallStartup','Stop','RemoveStartup')]
     [string] $Mode = 'Current',
     [ValidateRange(1,60)]
     [int] $Minutes = 10,
@@ -270,6 +270,92 @@ function Assert-ShortcutOwnership {
     }
 }
 
+function Get-StartupRegistration {
+    try {
+        if (-not (Test-Path -LiteralPath (Get-ShortcutPath) -PathType Leaf)) { return 'NotRegistered' }
+        $shortcut = Get-Shortcut
+        $command = Get-StartupCommand
+        if ($shortcut.TargetPath -eq $command.Executable -and $shortcut.Arguments -eq $command.Arguments) {
+            return 'Registered'
+        }
+        'DifferentTarget'
+    } catch {
+        'VerificationUnavailable'
+    }
+}
+
+function Get-CollectorProcessVerification {
+    param([int] $ProcessId, [DateTimeOffset] $Heartbeat)
+
+    try {
+        $process = Get-CimInstance Win32_Process -Filter "ProcessId=$ProcessId" -ErrorAction Stop
+        if ($null -eq $process) { return 'Absent' }
+        if (-not $process.ExecutablePath -or -not $process.CommandLine -or -not $process.CreationDate) {
+            return 'VerificationUnavailable'
+        }
+        $command = Get-StartupCommand
+        $arguments = '(?:^|\s)-File\s+"' + [regex]::Escape($command.Script) + '"\s+-Mode\s+Run(?:\s|$)'
+        if ($process.ExecutablePath -ne $command.Executable -or $process.CommandLine -notmatch $arguments -or
+            [DateTimeOffset] $process.CreationDate -gt $Heartbeat) {
+            return 'DifferentProcess'
+        }
+        'Matched'
+    } catch {
+        'VerificationUnavailable'
+    }
+}
+
+function Get-CollectorHealth {
+    param([DateTimeOffset] $Now = [DateTimeOffset]::UtcNow)
+
+    $health = [ordered] @{
+        SchemaVersion = 1
+        ObservedAtUtc = $Now.ToUniversalTime().ToString('o')
+        Startup = Get-StartupRegistration
+        Worker = 'NoHeartbeat'
+        ReportingState = $null
+        ProcessVerification = 'NotChecked'
+        HeartbeatUtc = $null
+        LastRecordedHourUtc = $null
+    }
+    if (-not (Test-Path -LiteralPath $script:StatusFile -PathType Leaf)) { return [pscustomobject] $health }
+
+    try {
+        $saved = Get-Content -LiteralPath $script:StatusFile -Raw | ConvertFrom-Json
+        $heartbeat = [DateTimeOffset] $saved.CheckedAtUtc
+        $processId = 0
+        if ($saved.State -notin @('Ready','Unavailable','Stopped') -or
+            -not [int]::TryParse([string] $saved.ProcessId, [ref] $processId) -or $processId -le 0 -or
+            $heartbeat -eq [DateTimeOffset]::MinValue -or $heartbeat -gt $Now.AddSeconds(5)) {
+            throw 'Invalid saved heartbeat.'
+        }
+    } catch {
+        $health.Worker = 'InvalidHeartbeat'
+        return [pscustomobject] $health
+    }
+
+    $health.ReportingState = $saved.State
+    $health.HeartbeatUtc = $heartbeat.ToUniversalTime().ToString('o')
+    if ($saved.PSObject.Properties['LastSample'] -and $saved.LastSample -and
+        $saved.LastSample.PSObject.Properties['HourUtc'] -and
+        $saved.LastSample.HourUtc -match '^\d{4}-\d{2}-\d{2}T\d{2}$') {
+        $health.LastRecordedHourUtc = $saved.LastSample.HourUtc
+    }
+
+    if ($saved.State -eq 'Stopped') {
+        $health.Worker = 'Stopped'
+    } else {
+        $health.ProcessVerification = Get-CollectorProcessVerification $processId $heartbeat
+        $health.Worker = switch ($health.ProcessVerification) {
+            'Matched' { if (($Now - $heartbeat).TotalSeconds -gt 150) { 'HeartbeatStale' } else { 'Running' } }
+            'Absent' { 'NotRunning' }
+            'DifferentProcess' { 'NotRunning' }
+            default { 'VerificationUnavailable' }
+        }
+    }
+    [pscustomobject] $health
+}
+
 function New-CollectorMutex {
     [Threading.Mutex]::new($false, 'Local\WiFiUsageChecker-' + [Security.Principal.WindowsIdentity]::GetCurrent().User.Value)
 }
@@ -412,6 +498,7 @@ switch ($Mode) {
             $report.Applications | Format-Table Application,DownloadBytes,UploadBytes,TotalBytes -AutoSize
         }
     }
+    'Health' { Get-CollectorHealth | ConvertTo-Json -Depth 3 }
     'Status' {
         if (-not [IO.File]::Exists($script:StatusFile)) { throw 'The collector has not written a status yet.' }
         Get-Content -LiteralPath $script:StatusFile -Raw

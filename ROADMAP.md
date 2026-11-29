@@ -9,3 +9,8 @@
 
 - [x] Summarize committed UTC hours and export totals and missing-hour rows as JSON or CSV.
 - [ ] Render the date-range report inside the desktop workspace and verify its complete interaction states.
+
+## Collector health
+
+- [x] Read Startup registration, check exact process identity and separate fresh, stale and unverifiable heartbeats.
+- [ ] Present and verify every collector health and recovery state in the graphical workspace.

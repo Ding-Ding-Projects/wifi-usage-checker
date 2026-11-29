@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.4
+
+- Add a read-only collector health command with independent Startup registration, worker identity and heartbeat freshness.
+- Distinguish stopped, missing, stale and unverifiable worker states.
+
 ## 0.1.3
 
 - Report and export per-application totals across committed UTC history hours.

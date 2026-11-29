@@ -1,4 +1,5 @@
 param([switch] $RequirePortable)
+. (Join-Path $PSScriptRoot 'artifact-hash.ps1')
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 $manifest = Get-Content -LiteralPath (Join-Path $PSScriptRoot '../dependencies.json') -Raw | ConvertFrom-Json
@@ -51,8 +52,9 @@ try {
     [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
     Write-Host "Downloading pinned Git $($manifest.git.version) for $arch."
     Invoke-WebRequest -Uri ($manifest.git.baseUrl + $asset.file) -UseBasicParsing -TimeoutSec 120 -OutFile $archive
-    if ((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash -ne $asset.sha256) { throw 'Git archive SHA-256 verification failed.' }
-    Expand-Archive -LiteralPath $archive -DestinationPath $payload
+    if ((Get-ArtifactHash $archive) -ne $asset.sha256) { throw 'Git archive SHA-256 verification failed.' }
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    [IO.Compression.ZipFile]::ExtractToDirectory($archive, $payload)
     $stagedVersion = Get-GitVersion (Join-Path $payload 'cmd/git.exe')
     if (-not $stagedVersion -or $stagedVersion -ne [version] '2.55.0') { throw 'The verified archive did not contain the expected Git executable.' }
     [IO.Directory]::Move($payload, $destination)

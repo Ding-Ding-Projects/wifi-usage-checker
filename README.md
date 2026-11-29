@@ -63,3 +63,10 @@ success. For local collector verification, keep using `build.bat`.
 The range uses whole UTC hours, an inclusive start and an exclusive end. Reports cover up to
 168 settled hours and distinguish missing records from recorded zero traffic. `--csv` produces
 application totals and missing-hour rows. Redirect output only to a location you intend to use.
+
+## Check collector health
+
+`WiFiUsageChecker.exe --health` returns JSON with Startup registration, worker identity
+verification, heartbeat time and the last recorded UTC hour. Use `Worker` to distinguish
+running, stopped, stale and unverifiable states. `ReportingState` records what the worker last
+reported. The existing `--status` command still returns the saved status.

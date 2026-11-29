@@ -72,11 +72,47 @@ try {
     try { Get-HourlyReport '2024-09-01T05:30:00Z' '2024-09-01T09:00:00Z' | Out-Null } catch { $rejected = $true }
     Assert-Collector $rejected 'Non-hour-aligned input must fail.'
 
+    $script:StatusFile = Join-Path $disposable 'collector-heartbeat-fixture.json'
+    $now = [DateTimeOffset]::new(2024,9,1,9,10,0,[TimeSpan]::Zero)
+    $recorded = $now.AddSeconds(-20)
+    $command = Get-StartupCommand
+    $script:ProbeFails = $false
+    $script:ProcessFixture = [pscustomobject] @{
+        ExecutablePath = $command.Executable
+        CommandLine = '"' + $command.Executable + '" ' + $command.Arguments
+        CreationDate = $recorded.AddMinutes(-5)
+    }
+    function Get-StartupRegistration { 'Registered' }
+    function Get-CimInstance {
+        [CmdletBinding()]
+        param([string] $ClassName, [string] $Filter)
+        if ($script:ProbeFails) { throw 'Synthetic process lookup unavailable.' }
+        if ($ClassName -eq 'Win32_Process' -and $Filter -eq 'ProcessId=9876') { $script:ProcessFixture }
+    }
+
+    $health = Get-CollectorHealth $now
+    Assert-Collector ($health.Worker -eq 'NoHeartbeat' -and $health.Startup -eq 'Registered') 'Startup and heartbeat must remain independent.'
+    $saved = [ordered] @{ State='Ready'; ProcessId=9876; CheckedAtUtc=$recorded.ToString('o'); LastSample=@{HourUtc='2024-09-01T08'} }
+    Write-JsonFile $script:StatusFile $saved
+    $health = Get-CollectorHealth $now
+    Assert-Collector ($health.Worker -eq 'Running' -and $health.ProcessVerification -eq 'Matched' -and $health.LastRecordedHourUtc -eq '2024-09-01T08') 'Only the matching executable, arguments and current heartbeat establish a live worker.'
+    Assert-Collector ((Get-CollectorHealth $now.AddMinutes(3)).Worker -eq 'HeartbeatStale') 'An old heartbeat must be labelled stale even if the process remains.'
+    $script:ProcessFixture.CreationDate = $now
+    $health = Get-CollectorHealth $now
+    Assert-Collector ($health.Worker -eq 'NotRunning' -and $health.ProcessVerification -eq 'DifferentProcess') 'A recycled process ID must not verify the old heartbeat.'
+    $script:ProbeFails = $true
+    Assert-Collector ((Get-CollectorHealth $now).Worker -eq 'VerificationUnavailable') 'A failed lookup must preserve the unknown process state.'
+    $saved.State = 'Stopped'
+    Write-JsonFile $script:StatusFile $saved
+    Assert-Collector ((Get-CollectorHealth $now).Worker -eq 'Stopped') 'A cooperative stop has its own state.'
+    [IO.File]::WriteAllText($script:StatusFile, '{bad-heartbeat')
+    Assert-Collector ((Get-CollectorHealth $now).Worker -eq 'InvalidHeartbeat') 'Malformed persisted state must fail closed.'
+
     Invoke-HistoryGit @('remote','add','example','https://example.invalid/history')
     $blocked = $false
     try { Initialize-History } catch { $blocked = $_.Exception.Message -like 'Traffic history is local only.*' }
     Assert-Collector $blocked 'The recorder must refuse a history with a remote configured.'
-    Write-Host 'Collector checks passed (UTC hour boundaries, one commit, staged-file preservation, atomic status, local-only history, recorded-hour totals and safe CSV export).'
+    Write-Host 'Collector checks passed (UTC hour boundaries, one commit, staged-file preservation, atomic status, local-only history, recorded-hour totals, safe CSV export and collector health).'
 } finally {
     $verified = [IO.Path]::GetFullPath($disposable)
     if ($verified.StartsWith($root, [StringComparison]::OrdinalIgnoreCase) -and [IO.Path]::GetFileName($verified) -match '^wifi-checker-test-[a-f0-9]{32}$' -and (Test-Path -LiteralPath $verified)) {

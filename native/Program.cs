@@ -30,6 +30,7 @@ internal static class Program
             {
                 case "--current": mode = "Current"; break;
                 case "--status": mode = "Status"; break;
+                case "--health": mode = "Health"; break;
                 case "--history": mode = "History"; break;
                 case "--report": mode = "Report"; break;
                 case "--csv": csv = true; break;
@@ -60,7 +61,7 @@ internal static class Program
 
         try
         {
-            if (!json && !csv && mode != "Status")
+            if (!json && !csv && mode != "Status" && mode != "Health")
                 ShowProvenance();
 
             string script = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "WifiUsageChecker.ps1");
@@ -110,7 +111,7 @@ internal static class Program
 
     private static int Usage()
     {
-        Console.Error.WriteLine("Usage: WiFiUsageChecker.exe [--current|--status|--history|--install-startup|--remove-startup] [--minutes 1-60] [--json]");
+        Console.Error.WriteLine("Usage: WiFiUsageChecker.exe [--current|--status|--health|--history|--install-startup|--remove-startup] [--minutes 1-60] [--json]");
         Console.Error.WriteLine("       WiFiUsageChecker.exe --report --from-utc YYYY-MM-DDTHH:00:00Z --to-utc YYYY-MM-DDTHH:00:00Z [--json|--csv]");
         Console.Error.WriteLine("       WiFiUsageChecker.exe --version");
         return 2;

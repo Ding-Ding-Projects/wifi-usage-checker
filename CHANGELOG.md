@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.3
+
+- Report and export per-application totals across committed UTC history hours.
+- Identify missing hours and keep recorded zero-traffic intervals distinct.
+
 ## 0.1.2
 
 - Publish the unsigned Squirrel.Windows installer and phone-size guide after the main branch passes its publication-language scan.

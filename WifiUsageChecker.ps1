@@ -1,10 +1,13 @@
 [CmdletBinding()]
 param(
-    [ValidateSet('Current','Record','Run','History','Status','InstallStartup','Stop','RemoveStartup')]
+    [ValidateSet('Current','Record','Run','History','Report','Status','InstallStartup','Stop','RemoveStartup')]
     [string] $Mode = 'Current',
     [ValidateRange(1,60)]
     [int] $Minutes = 10,
-    [switch] $Json
+    [switch] $Json,
+    [switch] $Csv,
+    [string] $FromUtc,
+    [string] $ToUtc
 )
 
 Set-StrictMode -Version Latest
@@ -140,6 +143,106 @@ function Save-HourlySample {
     Invoke-HistoryGit @('add','--',$relative)
     Invoke-HistoryGit @('commit','--only','-m',"Record Wi-Fi usage for $hour UTC",'--',$relative) | Out-Null
     [pscustomobject] @{ State = 'Recorded'; HourUtc = $hour; Commit = Invoke-HistoryGit @('rev-parse','HEAD') }
+}
+
+function ConvertTo-ReportHour {
+    param([string] $Value)
+
+    $hour = [DateTimeOffset]::MinValue
+    $format = "yyyy-MM-dd'T'HH':00:00Z'"
+    $styles = [Globalization.DateTimeStyles]::AssumeUniversal -bor [Globalization.DateTimeStyles]::AdjustToUniversal
+    if (-not [DateTimeOffset]::TryParseExact($Value, $format, [Globalization.CultureInfo]::InvariantCulture, $styles, [ref] $hour)) {
+        throw 'Use a whole UTC hour, for example 2026-11-29T05:00:00Z.'
+    }
+    $hour
+}
+
+function Get-HourlyReport {
+    param([string] $From, [string] $To)
+
+    $start = ConvertTo-ReportHour $From
+    $end = ConvertTo-ReportHour $To
+    $count = [int] ($end - $start).TotalHours
+    if ($count -lt 1 -or $count -gt 168) { throw 'Choose a reporting window from one to 168 hours.' }
+    if ($end -gt (Get-ClosedHour ([DateTimeOffset]::UtcNow)).End) {
+        throw 'Choose a reporting window that ends at or before the latest settled hour.'
+    }
+
+    $revision = $null
+    $paths = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+    if (Test-Path -LiteralPath (Join-Path $script:HistoryRoot '.git') -PathType Container) {
+        $git = Get-Git
+        $revision = & $git -C $script:HistoryRoot rev-parse --verify --quiet HEAD
+        if ($LASTEXITCODE -notin @(0,1)) { throw 'Cannot resolve the local history revision.' }
+        if ($revision) {
+            foreach ($path in @(Invoke-HistoryGit @('ls-tree','-r','--name-only',$revision,'--','samples'))) {
+                [void] $paths.Add($path)
+            }
+        }
+    }
+    $totals = @{}
+    $missing = [Collections.Generic.List[string]]::new()
+    $format = "yyyy-MM-dd'T'HH:mm:ss'Z'"
+    for ($hour = $start; $hour -lt $end; $hour = $hour.AddHours(1)) {
+        $hourKey = $hour.ToString('yyyy-MM-ddTHH', [Globalization.CultureInfo]::InvariantCulture)
+        $dayKey = $hour.ToString('yyyy-MM-dd', [Globalization.CultureInfo]::InvariantCulture)
+        $samplePath = "samples/$dayKey/$hourKey.json"
+        if (-not $paths.Contains($samplePath)) {
+            $missing.Add($hour.ToString($format, [Globalization.CultureInfo]::InvariantCulture))
+            continue
+        }
+
+        $json = (Invoke-HistoryGit @('show', ('{0}:{1}' -f $revision, $samplePath))) -join [Environment]::NewLine
+        $sample = $json | ConvertFrom-Json
+        if ($sample.SchemaVersion -ne 1 -or [DateTimeOffset] $sample.StartUtc -ne $hour -or
+            [DateTimeOffset] $sample.EndUtc -ne $hour.AddHours(1)) {
+            throw "A committed sample has an invalid schema or hour: $hourKey"
+        }
+
+        foreach ($application in $sample.Applications) {
+            $label = [string] $application.Application
+            $down = $application.DownloadBytes
+            $up = $application.UploadBytes
+            if (-not $label -or $label -match '[\x00-\x1f\x7f]' -or
+                ($down -isnot [int] -and $down -isnot [long]) -or ($up -isnot [int] -and $up -isnot [long]) -or
+                $down -lt 0 -or $up -lt 0) {
+                throw "A committed sample has an invalid application row: $hourKey"
+            }
+            if (-not $totals.ContainsKey($label)) {
+                $totals[$label] = [pscustomobject] @{ Application = $label; DownloadBytes = [long] 0; UploadBytes = [long] 0; TotalBytes = [long] 0 }
+            }
+            $entry = $totals[$label]
+            $entry.DownloadBytes = [long] ($entry.DownloadBytes + $down)
+            $entry.UploadBytes = [long] ($entry.UploadBytes + $up)
+            $entry.TotalBytes = [long] ($entry.DownloadBytes + $entry.UploadBytes)
+        }
+    }
+
+    [pscustomobject] @{
+        SchemaVersion = 1
+        StartUtc = $From
+        EndUtc = $To
+        ExpectedHours = $count
+        RecordedHours = $count - $missing.Count
+        MissingHoursUtc = [string[]] $missing.ToArray()
+        Applications = @($totals.Values | Sort-Object -Property @{Expression='TotalBytes';Descending=$true}, 'Application')
+    }
+}
+
+function ConvertTo-HourlyReportCsv {
+    param($Report)
+
+    $rows = @(
+        [pscustomobject] @{ Type='Period'; StartUtc=$Report.StartUtc; EndUtc=$Report.EndUtc; RecordedHours=$Report.RecordedHours; Application=''; DownloadBytes=''; UploadBytes=''; TotalBytes='' }
+        foreach ($hour in $Report.MissingHoursUtc) {
+            [pscustomobject] @{ Type='MissingHour'; StartUtc=$hour; EndUtc=''; RecordedHours=''; Application=''; DownloadBytes=''; UploadBytes=''; TotalBytes='' }
+        }
+        foreach ($app in $Report.Applications) {
+            $label = if ($app.Application -match '^\s*[=+\-@]') { "'" + $app.Application } else { $app.Application }
+            [pscustomobject] @{ Type='Application'; StartUtc=''; EndUtc=''; RecordedHours=''; Application=$label; DownloadBytes=$app.DownloadBytes; UploadBytes=$app.UploadBytes; TotalBytes=$app.TotalBytes }
+        }
+    )
+    $rows | ConvertTo-Csv -NoTypeInformation
 }
 
 function Get-ShortcutPath {
@@ -279,6 +382,10 @@ function Install-Collector {
 
 if ($MyInvocation.InvocationName -eq '.') { return }
 
+if (($Json -and $Csv) -or ($Mode -ne 'Report' -and ($Csv -or $FromUtc -or $ToUtc))) {
+    throw 'Select one output format and use report dates only with Report.'
+}
+
 switch ($Mode) {
     'Current' {
         $now = [DateTimeOffset]::UtcNow
@@ -294,6 +401,16 @@ switch ($Mode) {
     'History' {
         if (-not (Test-Path -LiteralPath (Join-Path $script:HistoryRoot '.git'))) { throw 'No local history exists yet.' }
         Invoke-HistoryGit @('log','-24','--format=%h %s','--','samples')
+    }
+    'Report' {
+        $report = Get-HourlyReport $FromUtc $ToUtc
+        if ($Json) { $report | ConvertTo-Json -Depth 5 }
+        elseif ($Csv) { ConvertTo-HourlyReportCsv $report }
+        else {
+            Write-Output ('Recorded {0} of {1} hours from {2} to {3}.' -f $report.RecordedHours,$report.ExpectedHours,$report.StartUtc,$report.EndUtc)
+            if ($report.MissingHoursUtc.Count) { Write-Output ('Missing UTC hours: ' + ($report.MissingHoursUtc -join ', ')) }
+            $report.Applications | Format-Table Application,DownloadBytes,UploadBytes,TotalBytes -AutoSize
+        }
     }
     'Status' {
         if (-not [IO.File]::Exists($script:StatusFile)) { throw 'The collector has not written a status yet.' }

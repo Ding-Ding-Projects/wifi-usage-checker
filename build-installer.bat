@@ -1,7 +1,11 @@
 @echo off
 setlocal
 pushd "%~dp0" || exit /b 1
-call "%~dp0build.bat" /s
+if /i "%~1"=="--production" (
+  call "%~dp0build.bat" --production
+) else (
+  call "%~dp0build.bat" /s
+)
 if errorlevel 1 (
   popd
   exit /b 1

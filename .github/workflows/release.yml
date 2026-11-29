@@ -1,0 +1,205 @@
+name: Release Wi-Fi Usage Checker
+on:
+  workflow_run:
+    workflows: [Publication language scan]
+    types: [completed]
+    branches: [main]
+
+permissions: {}
+
+concurrency:
+  group: wifi-usage-checker-release
+  cancel-in-progress: false
+
+jobs:
+  package:
+    if: >-
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.head_branch == 'main' &&
+      github.event.workflow_run.head_repository.full_name == github.repository &&
+      github.event.workflow_run.path == '.github/workflows/publication-language.yml' &&
+      github.event.repository.default_branch == 'main'
+    runs-on: windows-2022
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    env:
+      SOURCE_SHA: ${{ github.event.workflow_run.head_sha }}
+    outputs:
+      version: ${{ steps.package.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.SOURCE_SHA }}
+          fetch-depth: 0
+          persist-credentials: false
+          submodules: false
+          lfs: false
+      - name: Verify the scanned source belongs to main
+        shell: pwsh
+        run: |
+          if ($env:SOURCE_SHA -cnotmatch '^[0-9a-f]{40}$') { throw 'Invalid source SHA.' }
+          $actual = git rev-parse HEAD
+          if ($LASTEXITCODE -ne 0 -or $actual -cne $env:SOURCE_SHA) {
+            throw 'The checkout is not the scanned source.'
+          }
+          git merge-base --is-ancestor $env:SOURCE_SHA refs/remotes/origin/main
+          if ($LASTEXITCODE -ne 0) { throw 'The scanned source is not on main.' }
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Install the pinned PDF dependencies
+        run: python -m pip install -r requirements-docs.txt
+      - name: Build the Squirrel.Windows package
+        shell: cmd
+        run: call build-installer.bat --production
+      - name: Build the phone guide
+        run: python scripts/build-guide-pdf.py
+      - name: Collect source-bound release files
+        id: package
+        shell: pwsh
+        run: |
+          $product = Get-Content -LiteralPath product.json -Raw | ConvertFrom-Json
+          if ($product.version -cnotmatch '^\d+\.\d+\.\d+$' -or $product.id -cne 'WiFiUsageCheckerDesktop') {
+            throw 'Invalid package identity.'
+          }
+          $receipt = Get-Content -LiteralPath out/launcher/build-provenance.json -Raw | ConvertFrom-Json
+          if ($receipt.revision -cne $env:SOURCE_SHA -or $receipt.version -cne $product.version) {
+            throw 'Launcher provenance does not match the scanned source and package version.'
+          }
+          $releases = @(Get-ChildItem -LiteralPath out -Filter 'installer-*' -Directory)
+          if ($releases.Count -ne 1) { throw 'Expected one Squirrel release output directory.' }
+          $release = Join-Path $releases[0].FullName release
+          $destination = Join-Path $env:RUNNER_TEMP 'release-files'
+          New-Item -ItemType Directory -Path $destination | Out-Null
+          $full = "$($product.id)-$($product.version)-full.nupkg"
+          $pdf = 'Wi-Fi-Usage-Checker-Guide.pdf'
+          $files = @('Setup.exe', 'RELEASES', $full, $pdf)
+          foreach ($name in $files[0..2]) {
+            Copy-Item -LiteralPath (Join-Path $release $name) -Destination $destination
+          }
+          Copy-Item -LiteralPath "out/pdf/$pdf" -Destination $destination
+          $files | ForEach-Object {
+            $hash = (Get-FileHash -LiteralPath (Join-Path $destination $_) -Algorithm SHA256).Hash.ToLowerInvariant()
+            "$hash  $_"
+          } | Set-Content -LiteralPath (Join-Path $destination 'SHA256SUMS') -Encoding ascii
+          "version=$($product.version)" >> $env:GITHUB_OUTPUT
+      - name: Record packaging run evidence
+        if: ${{ always() }}
+        continue-on-error: true
+        shell: pwsh
+        env:
+          PACKAGE_STATUS: ${{ job.status }}
+          SCAN_RUN_ID: ${{ github.event.workflow_run.id }}
+        run: |
+          [ordered]@{
+            source = $env:SOURCE_SHA
+            run = $env:GITHUB_RUN_ID
+            attempt = $env:GITHUB_RUN_ATTEMPT
+            scanRun = $env:SCAN_RUN_ID
+            status = $env:PACKAGE_STATUS
+            runnerOS = $env:RUNNER_OS
+            runnerArchitecture = $env:RUNNER_ARCH
+          } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $env:RUNNER_TEMP 'packaging-run.json')
+      - uses: actions/upload-artifact@v4
+        if: ${{ always() }}
+        continue-on-error: true
+        with:
+          name: wifi-release
+          path: |
+            ${{ runner.temp }}/release-files/*
+            ${{ runner.temp }}/packaging-run.json
+          if-no-files-found: warn
+          retention-days: 7
+          overwrite: true
+
+  publish:
+    needs: package
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    env:
+      SOURCE_SHA: ${{ github.event.workflow_run.head_sha }}
+      VERSION: ${{ needs.package.outputs.version }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: wifi-release
+          path: release-input
+      - name: Publish and read back the normal release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.RELEASE_TOKEN || secrets.ORG_TOKEN || secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          [[ "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ && "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          tag="v$VERSION"
+          package="WiFiUsageCheckerDesktop-$VERSION-full.nupkg"
+          files=(Setup.exe RELEASES "$package" Wi-Fi-Usage-Checker-Guide.pdf)
+          expected_names=$(printf '%s\n' "${files[@]}" SHA256SUMS | sort)
+          # The upload contains the payload and a separate run record. Only payload files are published.
+          input="$PWD/release-input/release-files"
+          downloaded="$RUNNER_TEMP/release-readback"
+          mkdir "$downloaded"
+
+          verify_files() (
+            cd "$1"
+            for file in "${files[@]}" SHA256SUMS; do
+              [[ -s "$file" ]]
+            done
+            expected_payload=$(printf '%s\n' "${files[@]}" | sort)
+            actual_payload=$(awk 'length($1) != 64 || $1 !~ /^[0-9a-f]+$/ || NF != 2 { exit 1 } { print $2 }' SHA256SUMS | sort)
+            [[ "$actual_payload" == "$expected_payload" ]]
+            sha256sum --check --strict SHA256SUMS
+          )
+
+          verify_tag() {
+            local object type sha depth
+            object=$(gh api "repos/$GH_REPO/git/ref/tags/$tag" --jq .object)
+            for depth in {0..5}; do
+              type=$(jq -er .type <<< "$object")
+              sha=$(jq -er .sha <<< "$object")
+              [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || return 1
+              if [[ "$type" == commit ]]; then
+                [[ "$sha" == "$SOURCE_SHA" ]]
+                return
+              fi
+              [[ "$type" == tag ]] || return 1
+              object=$(gh api "repos/$GH_REPO/git/tags/$sha" --jq .object) || return 1
+            done
+            return 1
+          }
+
+          verify_files "$input"
+          release_tags=$(gh api --paginate "repos/$GH_REPO/releases?per_page=100" --jq '.[].tag_name')
+          created=false
+          if ! grep -Fxq -- "$tag" <<< "$release_tags"; then
+            published_tags=$(gh api --paginate "repos/$GH_REPO/tags?per_page=100" --jq '.[].name')
+            if grep -Fxq -- "$tag" <<< "$published_tags"; then
+              verify_tag || { echo 'Existing tag belongs to a different source.'; exit 1; }
+              tag_option=(--verify-tag)
+            else
+              tag_option=(--target "$SOURCE_SHA")
+            fi
+            (
+              cd "$input"
+              gh release create "$tag" "${files[@]}" SHA256SUMS "${tag_option[@]}" \
+                --title "Wi-Fi Usage Checker $VERSION" \
+                --notes "Unsigned Squirrel.Windows installer and phone-size operator guide. Source: $SOURCE_SHA."
+            )
+            created=true
+          fi
+          verify_tag || { echo 'Release tag does not resolve to the scanned source.'; exit 1; }
+          release=$(gh release view "$tag" --json isDraft,isPrerelease,assets,url)
+          jq -e '(.isDraft == false) and (.isPrerelease == false)' <<< "$release" >/dev/null
+          actual_names=$(jq -r '.assets[].name' <<< "$release" | sort)
+          [[ "$actual_names" == "$expected_names" ]]
+          gh release download "$tag" --dir "$downloaded"
+          verify_files "$downloaded"
+          if [[ "$created" == true ]]; then
+            cmp "$input/SHA256SUMS" "$downloaded/SHA256SUMS"
+          fi
+          jq -r .url <<< "$release"

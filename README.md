@@ -5,10 +5,9 @@ you sign in and commits a JSON summary of each completed UTC hour to a local Git
 
 ## Install and use
 
-1. Use Windows PowerShell 5.1 and Git for Windows. Check Git with `git --version`.
-2. Run `install-startup.bat` from the checkout. It registers a shortcut for the current account
-   and starts the collector immediately. It does not request administrator access.
-3. Run this command to see the last ten minutes of recorded traffic.
+1. Run `.\build.bat --run` from the checkout. It checks the collector, acquires a verified Git
+   package if needed, registers a startup shortcut for the current account and starts the collector.
+2. Run this command to see the last ten minutes of recorded traffic.
 
 ```powershell
 powershell.exe -NoProfile -File .\WifiUsageChecker.ps1 -Mode Current -Minutes 10 -Json
@@ -35,3 +34,5 @@ remote. The source checkout has a different purpose and never contains live usag
 Run `build.bat` to check the script and exercise the hourly recorder against synthetic readings.
 The test verifies the completed-hour boundary, exact commit scope, duplicate prevention and
 remote refusal. For additional usage examples, see the [operator guide](docs/index.html).
+
+See the [required feature status](docs/feature-status.md) for verified behavior and open work.

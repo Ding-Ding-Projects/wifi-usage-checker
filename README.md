@@ -36,3 +36,12 @@ The test verifies the completed-hour boundary, exact commit scope, duplicate pre
 remote refusal. For additional usage examples, see the [operator guide](docs/index.html).
 
 See the [required feature status](docs/feature-status.md) for verified behavior and open work.
+
+## Packages and the phone guide
+
+Run `build-installer.bat /s` to create the unsigned Squirrel.Windows package. A built launcher
+prints its source, version and recorded update time with `--version`. Windows may show an
+unknown-publisher warning for the unsigned package.
+
+Build the phone-size PDF from the tracked guide and pending wiki with
+`python scripts/build-guide-pdf.py`. Its Python versions are listed in `requirements-docs.txt`.

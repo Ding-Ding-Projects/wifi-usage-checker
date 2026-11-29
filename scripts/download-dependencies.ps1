@@ -1,3 +1,4 @@
+param([switch] $RequirePortable)
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 $manifest = Get-Content -LiteralPath (Join-Path $PSScriptRoot '../dependencies.json') -Raw | ConvertFrom-Json
@@ -18,6 +19,7 @@ function Get-GitVersion {
 function Find-Git {
     $managed = Get-GitVersion $portableGit
     if ($managed -and $managed -ge $minVersion) { Write-Host "Using portable Git $managed."; return $true }
+    if ($RequirePortable) { return $false }
     $installed = Get-Command git.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
     if ($installed) {
         $version = Get-GitVersion $installed.Source

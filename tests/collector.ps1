@@ -1,0 +1,48 @@
+$ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot '../WifiUsageChecker.ps1')
+
+function Assert-Collector {
+    param([bool] $Condition, [string] $Message)
+    if (-not $Condition) { throw $Message }
+}
+
+$root = [IO.Path]::GetFullPath([IO.Path]::GetTempPath())
+$disposable = Join-Path $root ('wifi-checker-test-' + [Guid]::NewGuid().ToString('N'))
+$script:HistoryRoot = Join-Path $disposable 'history'
+$script:Reads = 0
+function Get-WifiUsage {
+    param([DateTimeOffset] $Start, [DateTimeOffset] $End)
+    $script:Reads++
+    [pscustomobject] @{ StartUtc = $Start.ToString('o'); EndUtc = $End.ToString('o'); Applications = @() }
+}
+
+try {
+    $a = Get-ClosedHour ([DateTimeOffset]::Parse('2026-11-29T01:04:59-05:00'))
+    $b = Get-ClosedHour ([DateTimeOffset]::Parse('2026-11-29T01:05:00-05:00'))
+    Assert-Collector ($a.Start.UtcDateTime.Hour -eq 4 -and $b.Start.UtcDateTime.Hour -eq 5) 'Closed-hour UTC boundary is wrong.'
+
+    Initialize-History
+    $other = Join-Path $script:HistoryRoot 'unrelated.txt'
+    [IO.File]::WriteAllText($other, 'Keep this change staged.')
+    Invoke-HistoryGit @('add','--','unrelated.txt')
+    $first = Save-HourlySample
+    $second = Save-HourlySample
+    Assert-Collector ($first.State -eq 'Recorded' -and $second.State -eq 'AlreadyRecorded' -and $script:Reads -eq 1) 'Expected one sample and one commit for a completed hour.'
+    Assert-Collector ((Invoke-HistoryGit @('rev-list','--count','HEAD')) -eq '1') 'Expected exactly one hourly commit.'
+    Assert-Collector ((Invoke-HistoryGit @('diff','--cached','--name-only')) -eq 'unrelated.txt') 'The unrelated staged file must stay staged.'
+    Assert-Collector ((Invoke-HistoryGit @('show','--name-only','--format=','HEAD')) -match '^samples/.+\.json$') 'The commit must contain only its hourly report.'
+    $status = Join-Path $disposable 'status.json'
+    Write-JsonFile $status @{ State = 'First' }
+    Write-JsonFile $status @{ State = 'Second' }
+    Assert-Collector ((Get-Content -LiteralPath $status -Raw | ConvertFrom-Json).State -eq 'Second') 'Status replacement did not keep the new data.'
+    Invoke-HistoryGit @('remote','add','example','https://example.invalid/history')
+    $blocked = $false
+    try { Initialize-History } catch { $blocked = $_.Exception.Message -like 'Traffic history is local only.*' }
+    Assert-Collector $blocked 'The recorder must refuse a history with a remote configured.'
+    Write-Host 'Collector checks passed (UTC hour boundaries, one commit, staged-file preservation, atomic status and local-only history).'
+} finally {
+    $verified = [IO.Path]::GetFullPath($disposable)
+    if ($verified.StartsWith($root, [StringComparison]::OrdinalIgnoreCase) -and [IO.Path]::GetFileName($verified) -match '^wifi-checker-test-[a-f0-9]{32}$' -and (Test-Path -LiteralPath $verified)) {
+        Remove-Item -LiteralPath $verified -Recurse -Force
+    }
+}

@@ -1,0 +1,6 @@
+# Continuation handoff
+
+Use Wi-Fi Usage Checker to inspect recent per-application Wi-Fi usage on the selected Windows host.
+The public checkout contains the collector, startup entrypoint, synthetic checks and operator
+guide. Keep the runtime Git history local. Check status and the latest commit before concluding a
+sample was recorded. Preserve unavailable periods as gaps.

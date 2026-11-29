@@ -1,0 +1,37 @@
+# Wi-Fi Usage Checker
+
+See which applications have recently used Wi-Fi on your Windows computer. The collector runs after
+you sign in and commits a JSON summary of each completed UTC hour to a local Git history.
+
+## Install and use
+
+1. Use Windows PowerShell 5.1 and Git for Windows. Check Git with `git --version`.
+2. Run `install-startup.bat` from the checkout. It registers a shortcut for the current account
+   and starts the collector immediately. It does not request administrator access.
+3. Run this command to see the last ten minutes of recorded traffic.
+
+```powershell
+powershell.exe -NoProfile -File .\WifiUsageChecker.ps1 -Mode Current -Minutes 10 -Json
+```
+
+The table view is the default. Add `-Json` for automation, `-Mode Status` to check the worker, or
+`-Mode History` to list recent commits. Run `-Mode RemoveStartup` to stop the collector and remove
+its startup shortcut while keeping the local history.
+
+## What gets stored
+
+The live accounting comes from the active Wi-Fi profile. The data can lag real traffic and may
+identify an app, a service or an unattributed bucket. Rates are not inferred from process socket
+counts. A five-minute delay lets the accounting settle before each hourly summary. The first
+successful startup records the latest completed hour. Gaps while the collector cannot run or
+Wi-Fi is unavailable remain gaps.
+
+The runtime writes labels and byte counts to `%LOCALAPPDATA%\WiFiUsageChecker\history`. It does
+not collect packet contents, destinations, network names or credentials. The history has no Git
+remote. The source checkout has a different purpose and never contains live usage records.
+
+## Verify
+
+Run `build.bat` to check the script and exercise the hourly recorder against synthetic readings.
+The test verifies the completed-hour boundary, exact commit scope, duplicate prevention and
+remote refusal. For additional usage examples, see the [operator guide](docs/index.html).

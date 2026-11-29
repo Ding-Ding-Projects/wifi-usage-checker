@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Wi-Fi Usage Checker guide</title>
+<style>
+:root{color-scheme:light dark;font:100%/1.65 system-ui,sans-serif}
+body{max-width:45rem;margin:auto;padding:1.5rem}
+nav{display:flex;gap:1rem;flex-wrap:wrap}
+a{color:LinkText}
+pre{white-space:pre-wrap;overflow-wrap:anywhere;padding:1rem;border:1px solid currentColor;border-radius:.6rem}
+fieldset{border-radius:.6rem}
+button,input,select{font:inherit;min-height:3rem}
+</style>
+</head>
+<body>
+<header><h1>Wi-Fi Usage Checker</h1>
+<p>Find which applications used Wi-Fi and review the hourly history saved on your computer.</p>
+<nav aria-label="Guide"><a href="#current">Check now</a><a href="#startup">Run at sign-in</a><a href="#history">Read history</a></nav></header>
+<main>
+<section id="current"><h2>Check current usage</h2><p>Choose a window to see the command. This example only changes the command shown here.</p>
+<label for="window">Recent window</label>
+<select id="window"><option value="5">5 minutes</option><option value="10" selected>10 minutes</option><option value="60">60 minutes</option></select>
+<pre id="command" aria-live="polite">powershell.exe -NoProfile -File .\WifiUsageChecker.ps1 -Mode Current -Minutes 10 -Json</pre>
+<p>Download and upload are byte counts for the selected window. Unattributed traffic has no app label in Windows accounting.</p></section>
+<section id="startup"><h2>Run at sign-in</h2><p>From your checkout, run <code>install-startup.bat</code>. Use <code>-Mode Status</code> to check the collector or <code>-Mode RemoveStartup</code> to disable it.</p></section>
+<section id="history"><h2>Read hourly history</h2><p>Run <code>-Mode History</code> to list the commits. Open the local history under <code>%LOCALAPPDATA%\WiFiUsageChecker\history</code> to read each completed UTC hour. The history is stored on the computer under the current account.</p></section>
+</main><footer><a href="https://github.com/Ding-Ding-Projects/wifi-usage-checker">Source on GitHub</a></footer>
+<script src="guide.js"></script>
+</body></html>

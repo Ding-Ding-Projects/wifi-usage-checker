@@ -83,6 +83,8 @@ function Write-JsonFile {
 }
 
 function Get-Git {
+    $packaged = Join-Path $PSScriptRoot 'git/cmd/git.exe'
+    if ([IO.File]::Exists($packaged)) { return $packaged }
     $portable = Join-Path $script:DataRoot 'tools/git-2.55.0.3/cmd/git.exe'
     if ([IO.File]::Exists($portable)) { return $portable }
     (Get-Command git.exe -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
@@ -230,6 +232,15 @@ function Install-Collector {
         if ($entered = Enter-Collector $mutex) {
             try {
                 [void] [IO.Directory]::CreateDirectory((Split-Path -Parent $command.Script))
+                $packagedGit = Join-Path $PSScriptRoot 'git'
+                $portableGit = Join-Path $script:DataRoot 'tools/git-2.55.0.3'
+                if ([IO.File]::Exists((Join-Path $packagedGit 'cmd/git.exe')) -and -not [IO.Directory]::Exists($portableGit)) {
+                    $tools = Split-Path -Parent $portableGit
+                    [void] [IO.Directory]::CreateDirectory($tools)
+                    $gitStage = Join-Path $tools ('install-' + [Guid]::NewGuid().ToString('N'))
+                    Copy-Item -LiteralPath $packagedGit -Destination $gitStage -Recurse
+                    [IO.Directory]::Move($gitStage, $portableGit)
+                }
                 if ($source -ne $command.Script) { Copy-Item -LiteralPath $source -Destination $command.Script }
             } finally { $mutex.ReleaseMutex() }
         } else {

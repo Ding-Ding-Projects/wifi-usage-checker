@@ -96,6 +96,8 @@ $pattern = '^(?<sha>[a-fA-F0-9]{40}) ' + [regex]::Escape([IO.Path]::GetFileName(
 if ($entry -notmatch $pattern -or $Matches.sha -ne (Get-ArtifactHash $full SHA1) -or [long] $Matches.size -ne (Get-Item -LiteralPath $full).Length) {
     throw 'RELEASES does not match the full package.'
 }
+$securityModule = Join-Path $PSHOME 'Modules/Microsoft.PowerShell.Security/Microsoft.PowerShell.Security.psd1'
+Import-Module -Name $securityModule -ErrorAction Stop
 if ((Microsoft.PowerShell.Security\Get-AuthenticodeSignature -FilePath $setup).Status -ne 'NotSigned') { throw 'The installer did not report unsigned status.' }
 $zip = [IO.Compression.ZipFile]::OpenRead($full)
 try {

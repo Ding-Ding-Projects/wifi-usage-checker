@@ -80,10 +80,12 @@ jobs:
             Copy-Item -LiteralPath (Join-Path $release $name) -Destination $destination
           }
           Copy-Item -LiteralPath "out/pdf/$pdf" -Destination $destination
-          $files | ForEach-Object {
-            $hash = (Get-FileHash -LiteralPath (Join-Path $destination $_) -Algorithm SHA256).Hash.ToLowerInvariant()
-            "$hash  $_"
-          } | Set-Content -LiteralPath (Join-Path $destination 'SHA256SUMS') -Encoding ascii
+          $checksumLines = foreach ($name in $files) {
+            $hash = (Get-FileHash -LiteralPath (Join-Path $destination $name) -Algorithm SHA256).Hash.ToLowerInvariant()
+            "$hash  $name"
+          }
+          $manifest = ($checksumLines -join [char]10) + [char]10
+          [IO.File]::WriteAllText((Join-Path $destination 'SHA256SUMS'), $manifest, [Text.Encoding]::ASCII)
           "version=$($product.version)" >> $env:GITHUB_OUTPUT
       - name: Record packaging run evidence
         if: ${{ always() }}
@@ -146,14 +148,17 @@ jobs:
           mkdir "$downloaded"
 
           verify_files() (
-            cd "$1"
+            cd "$1" || { echo "$2: release file directory is missing." >&2; exit 1; }
             for file in "${files[@]}" SHA256SUMS; do
-              [[ -s "$file" ]]
+              [[ -s "$file" ]] || { echo "$2: an expected release file is missing or empty." >&2; exit 1; }
             done
             expected_payload=$(printf '%s\n' "${files[@]}" | sort)
-            actual_payload=$(awk 'length($1) != 64 || $1 !~ /^[0-9a-f]+$/ || NF != 2 { exit 1 } { print $2 }' SHA256SUMS | sort)
-            [[ "$actual_payload" == "$expected_payload" ]]
-            sha256sum --check --strict SHA256SUMS
+            actual_payload=$(awk 'length($1) != 64 || $1 !~ /^[0-9a-f]+$/ || NF != 2 { exit 1 } { print $2 }' SHA256SUMS | sort) ||
+              { echo "$2: SHA256SUMS contains a malformed entry." >&2; exit 1; }
+            [[ "$actual_payload" == "$expected_payload" ]] ||
+              { echo "$2: SHA256SUMS does not list the exact expected filenames." >&2; exit 1; }
+            sha256sum --check --strict SHA256SUMS >/dev/null ||
+              { echo "$2: release file checksum verification failed." >&2; exit 1; }
           )
 
           verify_tag() {
@@ -173,7 +178,7 @@ jobs:
             return 1
           }
 
-          verify_files "$input"
+          verify_files "$input" "Packaging output"
           release_tags=$(gh api --paginate "repos/$GH_REPO/releases?per_page=100" --jq '.[].tag_name')
           created=false
           if ! grep -Fxq -- "$tag" <<< "$release_tags"; then
@@ -198,7 +203,7 @@ jobs:
           actual_names=$(jq -r '.assets[].name' <<< "$release" | sort)
           [[ "$actual_names" == "$expected_names" ]]
           gh release download "$tag" --dir "$downloaded"
-          verify_files "$downloaded"
+          verify_files "$downloaded" "Release readback"
           if [[ "$created" == true ]]; then
             cmp "$input/SHA256SUMS" "$downloaded/SHA256SUMS"
           fi

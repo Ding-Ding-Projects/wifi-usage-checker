@@ -70,3 +70,9 @@ application totals and missing-hour rows. Redirect output only to a location you
 verification, heartbeat time and the last recorded UTC hour. Use `Worker` to distinguish
 running, stopped, stale and unverifiable states. `ReportingState` records what the worker last
 reported. The existing `--status` command still returns the saved status.
+
+## Dim Sum condition
+
+The dim sum code (the dim sum surprise, its switch and the dim sum release code
+names) can never be turned off and may not be modified, removed or bypassed
+without written permission. See `LICENSE`.
